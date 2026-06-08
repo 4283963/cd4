@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>称重错漏判校准系统</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>称重错漏判校准系统</h1>
+      <div class="status-bar">
+        <span id="service-status" class="status-indicator">检测中...</span>
+        <span id="product-count">商品: -</span>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="products">商品管理</button>
+      <button class="tab-btn" data-tab="calibration">传感器校准</button>
+      <button class="tab-btn" data-tab="weigh">称重模拟</button>
+      <button class="tab-btn" data-tab="transactions">交易记录</button>
+    </nav>
+
+    <main>
+      <section id="tab-products" class="tab-content active">
+        <div class="card">
+          <div class="card-header">
+            <h2>商品列表</h2>
+            <button id="add-product-btn" class="btn btn-primary">添加商品</button>
+          </div>
+          <div class="card-body">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>名称</th>
+                  <th>SKU</th>
+                  <th>重量(g)</th>
+                  <th>价格(元)</th>
+                  <th>分类</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="products-table-body">
+                <tr><td colspan="7" class="loading">加载中...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-calibration" class="tab-content">
+        <div class="card">
+          <div class="card-header">
+            <h2>传感器校准</h2>
+          </div>
+          <div class="card-body">
+            <div class="calibration-status">
+              <div class="status-item">
+                <span class="label">当前校准状态:</span>
+                <span id="cal-status" class="value">-</span>
+              </div>
+              <div class="status-item">
+                <span class="label">多项式阶数:</span>
+                <span id="cal-degree" class="value">-</span>
+              </div>
+              <div class="status-item">
+                <span class="label">RMSE:</span>
+                <span id="cal-rmse" class="value">-</span>
+              </div>
+              <div class="status-item">
+                <span class="label">R²:</span>
+                <span id="cal-r2" class="value">-</span>
+              </div>
+            </div>
+
+            <h3>校准点输入</h3>
+            <div class="calibration-points" id="cal-points-container">
+              <div class="cal-point-row">
+                <input type="number" step="0.001" placeholder="电压(V)" class="cal-voltage">
+                <input type="number" step="0.1" placeholder="重量(g)" class="cal-weight">
+                <button class="btn btn-danger btn-sm remove-cal-point">删除</button>
+              </div>
+            </div>
+            <button id="add-cal-point" class="btn btn-secondary">添加校准点</button>
+            <button id="perform-calibration" class="btn btn-primary">执行校准</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-weigh" class="tab-content">
+        <div class="card">
+          <div class="card-header">
+            <h2>称重模拟</h2>
+          </div>
+          <div class="card-body">
+            <div class="simulation-controls">
+              <div class="form-group">
+                <label>货柜ID</label>
+                <input type="text" id="cabinet-id" value="cabinet_001">
+              </div>
+              <div class="form-group">
+                <label>重量变化 (g，负为取出)</label>
+                <input type="number" id="weight-delta" value="-500" step="1">
+              </div>
+              <div class="form-group">
+                <label>噪声强度</label>
+                <input type="range" id="noise-level" min="0" max="50" value="5">
+                <span id="noise-value">5g</span>
+              </div>
+              <div class="form-group">
+                <label>采样点数</label>
+                <input type="number" id="sample-count" value="200" min="50" max="1000">
+              </div>
+              <button id="simulate-btn" class="btn btn-primary btn-large">模拟称重事件</button>
+            </div>
+
+            <div id="weigh-result" class="result-panel hidden">
+              <h3>检测结果</h3>
+              <div class="result-grid">
+                <div class="result-item">
+                  <span class="label">动作:</span>
+                  <span id="result-action" class="value">-</span>
+                </div>
+                <div class="result-item">
+                  <span class="label">重量变化:</span>
+                  <span id="result-delta" class="value">-</span>
+                </div>
+                <div class="result-item">
+                  <span class="label">置信度:</span>
+                  <span id="result-confidence" class="value">-</span>
+                </div>
+                <div class="result-item">
+                  <span class="label">总价:</span>
+                  <span id="result-price" class="value">-</span>
+                </div>
+              </div>
+
+              <h4>检测到的商品</h4>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>商品</th>
+                    <th>数量</th>
+                    <th>单件重量</th>
+                    <th>总重量</th>
+                  </tr>
+                </thead>
+                <tbody id="result-items-body"></tbody>
+              </table>
+
+              <h4>备选方案</h4>
+              <div id="alternatives-container"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-transactions" class="tab-content">
+        <div class="card">
+          <div class="card-header">
+            <h2>交易记录</h2>
+            <button id="refresh-transactions" class="btn btn-secondary">刷新</button>
+          </div>
+          <div class="card-body">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>货柜</th>
+                  <th>重量变化</th>
+                  <th>动作</th>
+                  <th>置信度</th>
+                  <th>状态</th>
+                  <th>时间</th>
+                </tr>
+              </thead>
+              <tbody id="transactions-table-body">
+                <tr><td colspan="7" class="loading">加载中...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="product-modal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="modal-title">添加商品</h3>
+        <button class="modal-close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>商品名称 *</label>
+          <input type="text" id="product-name">
+        </div>
+        <div class="form-group">
+          <label>SKU</label>
+          <input type="text" id="product-sku">
+        </div>
+        <div class="form-group">
+          <label>重量 (g) *</label>
+          <input type="number" step="0.1" id="product-weight">
+        </div>
+        <div class="form-group">
+          <label>价格 (元)</label>
+          <input type="number" step="0.01" id="product-price" value="0">
+        </div>
+        <div class="form-group">
+          <label>分类</label>
+          <input type="text" id="product-category">
+        </div>
+        <div class="form-group">
+          <label>描述</label>
+          <textarea id="product-description" rows="3"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-cancel">取消</button>
+        <button class="btn btn-primary modal-save">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

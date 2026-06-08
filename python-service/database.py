@@ -114,6 +114,32 @@ def init_db():
         )
         ''')
 
+        cursor.execute('''
+        CREATE TABLE IF NOT EXISTS temperature_calibration (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sensor_id TEXT NOT NULL,
+            reference_temp REAL NOT NULL DEFAULT 25.0,
+            degree INTEGER NOT NULL DEFAULT 2,
+            coefficients TEXT NOT NULL,
+            rmse REAL,
+            calibration_points INTEGER,
+            calibrated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            is_active BOOLEAN DEFAULT 1
+        )
+        ''')
+
+        cursor.execute('''
+        CREATE TABLE IF NOT EXISTS temperature_calibration_points (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            calibration_id INTEGER,
+            temperature_c REAL NOT NULL,
+            correction_factor REAL NOT NULL,
+            measured_weight_g REAL,
+            reference_weight_g REAL,
+            FOREIGN KEY (calibration_id) REFERENCES temperature_calibration(id)
+        )
+        ''')
+
         conn.commit()
         cursor.close()
         del cursor
@@ -325,3 +351,72 @@ def save_algorithm_log(transaction_id, algo_type, input_data, output_data, exec_
         cursor.close()
         del cursor
     return log_id
+
+
+def save_temperature_calibration(sensor_id, reference_temp, degree, coefficients, rmse=None, points=0, cal_points=None):
+    """保存温度校准数据"""
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+
+        cursor.execute(
+            "UPDATE temperature_calibration SET is_active = 0 WHERE sensor_id = ?",
+            (sensor_id,)
+        )
+
+        cursor.execute(
+            """INSERT INTO temperature_calibration
+               (sensor_id, reference_temp, degree, coefficients, rmse, calibration_points, is_active)
+               VALUES (?, ?, ?, ?, ?, ?, 1)""",
+            (sensor_id, reference_temp, degree, json.dumps(coefficients), rmse, points)
+        )
+        cal_id = cursor.lastrowid
+
+        if cal_points:
+            cursor.executemany(
+                """INSERT INTO temperature_calibration_points
+                   (calibration_id, temperature_c, correction_factor, measured_weight_g, reference_weight_g)
+                   VALUES (?, ?, ?, ?, ?)""",
+                [(cal_id, p["temperature_c"], p["correction_factor"],
+                  p.get("measured_weight_g"), p.get("reference_weight_g"))
+                 for p in cal_points]
+            )
+
+        conn.commit()
+        cursor.close()
+        del cursor
+    return cal_id
+
+
+def get_active_temperature_calibration(sensor_id):
+    """获取当前激活的温度校准数据"""
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM temperature_calibration WHERE sensor_id = ? AND is_active = 1 ORDER BY id DESC LIMIT 1",
+            (sensor_id,)
+        )
+        row = cursor.fetchone()
+        if not row:
+            cursor.close()
+            del row, cursor
+            return None
+        data = dict(row)
+        data["coefficients"] = json.loads(data["coefficients"])
+        cursor.close()
+        del row, cursor
+    return data
+
+
+def get_temperature_calibration_points(calibration_id):
+    """获取温度校准点"""
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM temperature_calibration_points WHERE calibration_id = ? ORDER BY temperature_c",
+            (calibration_id,)
+        )
+        rows = cursor.fetchall()
+        result = [dict(row) for row in rows]
+        cursor.close()
+        del rows, cursor
+    return result

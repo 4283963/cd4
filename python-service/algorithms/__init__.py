@@ -25,6 +25,15 @@ from .combination_solver import (
     detect_multi_item_pickup,
     resolve_ambiguity,
 )
+from .temperature_compensation import (
+    calculate_correction_factor,
+    apply_temperature_correction,
+    fit_temperature_coefficients,
+    calibrate_temperature_from_weights,
+    compute_correction_factors_from_weights,
+    estimate_temperature_effect,
+    validate_temperature_range,
+)
 
 __all__ = [
     "multi_stage_filter",
@@ -45,4 +54,11 @@ __all__ = [
     "calculate_weight_combinations",
     "detect_multi_item_pickup",
     "resolve_ambiguity",
+    "calculate_correction_factor",
+    "apply_temperature_correction",
+    "fit_temperature_coefficients",
+    "calibrate_temperature_from_weights",
+    "compute_correction_factors_from_weights",
+    "estimate_temperature_effect",
+    "validate_temperature_range",
 ]

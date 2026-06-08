@@ -80,6 +80,40 @@ def init_sample_data():
         )
         print(f"  校准完成: RMSE={result['forward']['rmse']:.4f}g, R²={result['forward']['r_squared']:.6f}")
 
+    temp_cal = database.get_active_temperature_calibration("default")
+    if temp_cal:
+        print(f"已存在温度校准数据 (阶数: {temp_cal['degree']})，跳过温度校准初始化")
+    else:
+        print("\n正在初始化温度补偿校准...")
+        from algorithms import calibrate_temperature_from_weights
+
+        reference_weight = 1000.0
+        temp_measurements = [
+            {"temperature_c": -10.0, "measured_weight_g": 1003.2},
+            {"temperature_c": 0.0, "measured_weight_g": 1001.5},
+            {"temperature_c": 10.0, "measured_weight_g": 1000.5},
+            {"temperature_c": 25.0, "measured_weight_g": 1000.0},
+            {"temperature_c": 35.0, "measured_weight_g": 999.2},
+            {"temperature_c": 45.0, "measured_weight_g": 998.5},
+            {"temperature_c": 55.0, "measured_weight_g": 997.8},
+        ]
+
+        temp_result = calibrate_temperature_from_weights(
+            reference_weight, temp_measurements, degree=2, reference_temp=25.0
+        )
+
+        database.save_temperature_calibration(
+            sensor_id="default",
+            reference_temp=25.0,
+            degree=2,
+            coefficients=temp_result["coefficients"],
+            rmse=temp_result["rmse"],
+            points=len(temp_measurements),
+            cal_points=temp_result["calibration_points"],
+        )
+        print(f"  温度校准完成: RMSE={temp_result['rmse']:.6f}")
+        print(f"  系数: {[round(c, 8) for c in temp_result['coefficients']]}")
+
     print("\n初始化完成！")
     print(f"数据库路径: {database.DB_PATH}")
 

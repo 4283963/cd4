@@ -205,6 +205,9 @@ def handle_weigh_event():
 
         voltage_series = data.get("voltage_series", [])
         timestamps = data.get("timestamps")
+        temperature_c = data.get("temperature_c")
+        if temperature_c is not None:
+            temperature_c = float(temperature_c)
 
         if not voltage_series:
             return jsonify({"error": "必须提供电压序列"}), 400
@@ -214,6 +217,7 @@ def handle_weigh_event():
             voltage_series=voltage_series,
             timestamps=timestamps,
             sensor_id=sensor_id,
+            temperature_c=temperature_c,
         )
 
         if not result.get("success"):
@@ -270,6 +274,61 @@ def solve_combination():
     except Exception as e:
         gc.collect()
         return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/temperature/calibrate", methods=["POST"])
+def calibrate_temperature():
+    """温度校准"""
+    try:
+        data = request.get_json()
+        if not data:
+            return jsonify({"error": "请求体不能为空"}), 400
+
+        sensor_id = data.get("sensor_id", "default")
+        reference_weight = float(data.get("reference_weight", 0))
+        measurements = data.get("measurements", [])
+        degree = data.get("degree")
+        reference_temp = data.get("reference_temp")
+
+        if reference_weight <= 0:
+            return jsonify({"error": "参考重量必须大于0"}), 400
+
+        if not measurements or len(measurements) < 4:
+            return jsonify({"error": "至少需要4个温度测量点"}), 400
+
+        result = service.perform_temperature_calibration(
+            sensor_id=sensor_id,
+            reference_weight=reference_weight,
+            measurements=measurements,
+            degree=degree,
+            reference_temp=reference_temp,
+        )
+        return jsonify(result)
+    except Exception as e:
+        gc.collect()
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/temperature/calibration/<sensor_id>", methods=["GET"])
+def get_temperature_calibration(sensor_id):
+    """获取当前温度校准数据"""
+    cal = database.get_active_temperature_calibration(sensor_id)
+    if not cal:
+        return jsonify({"error": "未找到温度校准数据"}), 404
+
+    points = database.get_temperature_calibration_points(cal["id"])
+    cal["calibration_points"] = points
+    return jsonify(cal)
+
+
+@app.route("/api/temperature/correction", methods=["GET"])
+def get_temperature_correction():
+    """获取指定温度下的修正系数"""
+    sensor_id = request.args.get("sensor_id", "default")
+    temperature_c = float(request.args.get("temperature_c", 25.0))
+
+    result = service.get_temperature_correction(sensor_id, temperature_c)
+    return jsonify(result)
 
 
 @app.route("/api/gc-stats", methods=["GET"])

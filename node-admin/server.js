@@ -147,6 +147,33 @@ app.get('/api/transactions/:id', async (req, res) => {
   }
 });
 
+app.post('/api/temperature/calibrate', async (req, res) => {
+  try {
+    const data = await proxyRequest('POST', '/api/temperature/calibrate', req.body);
+    res.json(data);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/temperature/calibration/:sensorId', async (req, res) => {
+  try {
+    const data = await proxyRequest('GET', `/api/temperature/calibration/${req.params.sensorId}`);
+    res.json(data);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/temperature/correction', async (req, res) => {
+  try {
+    const data = await proxyRequest('GET', '/api/temperature/correction', null, req.query);
+    res.json(data);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });

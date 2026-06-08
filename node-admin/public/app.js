@@ -8,6 +8,7 @@ document.addEventListener('DOMContentLoaded', () => {
   checkServiceStatus();
   loadProducts();
   loadCalibrationStatus();
+  loadTemperatureCalibrationStatus();
   loadTransactions();
   initSimulation();
 });
@@ -42,6 +43,10 @@ function initModal() {
   document.getElementById('add-cal-point').addEventListener('click', addCalibrationPoint);
   document.getElementById('perform-calibration').addEventListener('click', performCalibration);
 
+  document.getElementById('add-temp-cal-point').addEventListener('click', addTempCalibrationPoint);
+  document.getElementById('perform-temp-calibration').addEventListener('click', performTempCalibration);
+  document.getElementById('query-temp-correction').addEventListener('click', queryTempCorrection);
+
   document.getElementById('simulate-btn').addEventListener('click', runSimulation);
   document.getElementById('refresh-transactions').addEventListener('click', loadTransactions);
 
@@ -53,6 +58,11 @@ function initModal() {
   addCalibrationPoint();
   addCalibrationPoint();
   addCalibrationPoint();
+
+  addTempCalibrationPoint();
+  addTempCalibrationPoint();
+  addTempCalibrationPoint();
+  addTempCalibrationPoint();
 }
 
 function openProductModal(product = null) {
@@ -288,6 +298,7 @@ function initSimulation() {
 
 async function runSimulation() {
   const cabinetId = document.getElementById('cabinet-id').value;
+  const temperature = parseFloat(document.getElementById('sim-temperature').value);
   const weightDelta = parseFloat(document.getElementById('weight-delta').value);
   const noiseLevel = parseFloat(document.getElementById('noise-level').value);
   const sampleCount = parseInt(document.getElementById('sample-count').value);
@@ -340,6 +351,7 @@ async function runSimulation() {
         sensor_id: 'default',
         voltage_series: voltageSeries,
         timestamps: timestamps,
+        temperature_c: temperature,
       }),
     });
 
@@ -362,6 +374,14 @@ function renderWeighResult(data) {
   document.getElementById('result-confidence').textContent =
     ((data.confidence || 0) * 100).toFixed(1) + '%';
   document.getElementById('result-price').textContent = '¥' + (data.total_price || 0).toFixed(2);
+  document.getElementById('result-temperature').textContent =
+    data.temperature_c !== undefined && data.temperature_c !== null
+      ? data.temperature_c.toFixed(1) + ' °C'
+      : '未提供';
+  document.getElementById('result-temp-correction').textContent =
+    data.temperature_correction_applied
+      ? data.temperature_correction_factor.toFixed(4)
+      : '未启用';
 
   const itemsBody = document.getElementById('result-items-body');
   const items = data.detected_items || [];
@@ -394,6 +414,111 @@ function renderWeighResult(data) {
         </div>
       `;
     }).join('');
+  }
+}
+
+async function loadTemperatureCalibrationStatus() {
+  try {
+    const response = await fetch(`${API_BASE}/temperature/calibration/default`);
+    if (response.ok) {
+      const data = await response.json();
+      document.getElementById('temp-cal-status').textContent = '已校准';
+      document.getElementById('temp-cal-ref-temp').textContent = data.reference_temp + ' °C';
+      document.getElementById('temp-cal-degree').textContent = data.degree + '阶';
+      document.getElementById('temp-cal-rmse').textContent = data.rmse ? data.rmse.toFixed(4) : '-';
+    } else {
+      document.getElementById('temp-cal-status').textContent = '未校准';
+    }
+  } catch (error) {
+    document.getElementById('temp-cal-status').textContent = '未校准';
+  }
+}
+
+function addTempCalibrationPoint() {
+  const container = document.getElementById('temp-cal-points-container');
+  const row = document.createElement('div');
+  row.className = 'cal-point-row';
+  row.innerHTML = `
+    <input type="number" step="0.1" placeholder="温度(°C)" class="temp-cal-temperature">
+    <input type="number" step="0.1" placeholder="测量重量(g)" class="temp-cal-weight">
+    <button class="btn btn-danger btn-sm remove-temp-cal-point">删除</button>
+  `;
+  row.querySelector('.remove-temp-cal-point').addEventListener('click', () => {
+    if (container.children.length > 1) {
+      row.remove();
+    }
+  });
+  container.appendChild(row);
+}
+
+async function performTempCalibration() {
+  const referenceWeight = parseFloat(document.getElementById('temp-ref-weight').value);
+  const rows = document.querySelectorAll('.temp-cal-point-row');
+  const measurements = [];
+
+  rows.forEach(row => {
+    const t = parseFloat(row.querySelector('.temp-cal-temperature').value);
+    const w = parseFloat(row.querySelector('.temp-cal-weight').value);
+    if (!isNaN(t) && !isNaN(w)) {
+      measurements.push({ temperature_c: t, measured_weight_g: w });
+    }
+  });
+
+  if (referenceWeight <= 0) {
+    alert('请输入有效的参考重量');
+    return;
+  }
+
+  if (measurements.length < 4) {
+    alert('至少需要4个有效温度校准点');
+    return;
+  }
+
+  try {
+    const response = await fetch(`${API_BASE}/temperature/calibrate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sensor_id: 'default',
+        reference_weight: referenceWeight,
+        measurements: measurements,
+        degree: 2,
+        reference_temp: 25.0,
+      }),
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      alert(`温度校准成功！\nRMSE: ${data.rmse.toFixed(4)}\n系数: ${data.coefficients.map(c => c.toFixed(6)).join(', ')}`);
+      loadTemperatureCalibrationStatus();
+    } else {
+      const data = await response.json();
+      alert(data.error || '温度校准失败');
+    }
+  } catch (error) {
+    alert('温度校准失败: ' + error.message);
+  }
+}
+
+async function queryTempCorrection() {
+  const temperature = parseFloat(document.getElementById('temp-query').value);
+
+  try {
+    const response = await fetch(`${API_BASE}/temperature/correction?sensor_id=default&temperature_c=${temperature}`);
+    const data = await response.json();
+
+    const resultDiv = document.getElementById('temp-correction-result');
+    resultDiv.classList.remove('hidden');
+
+    document.getElementById('query-correction-factor').textContent = data.correction_factor.toFixed(6);
+    document.getElementById('query-in-range').textContent =
+      data.calibration_active ? (data.in_calibration_range ? '是 ✓' : '否 ⚠') : '未校准';
+    document.getElementById('query-temp-range').textContent =
+      data.calibration_active
+        ? `${data.calibration_min_temp.toFixed(1)} ~ ${data.calibration_max_temp.toFixed(1)} °C`
+        : '-';
+  } catch (error) {
+    alert('查询失败: ' + error.message);
   }
 }
 

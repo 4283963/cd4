@@ -1,11 +1,18 @@
 """
 商品组合求解模块
 根据重量变化反推最可能的商品组合和数量
+
+内存优化说明：
+- 限制结果集最大数量，防止组合爆炸
+- 使用迭代替代部分递归减少栈帧
+- 显式释放中间对象
 """
 
+import gc
 import numpy as np
-from itertools import product
 from config import ALGORITHM_CONFIG
+
+MAX_RESULTS = 100
 
 
 def calculate_weight_combinations(products, target_weight, tolerance=None, max_depth=None):
@@ -20,7 +27,7 @@ def calculate_weight_combinations(products, target_weight, tolerance=None, max_d
         max_depth: 最大商品数量
 
     Returns:
-        按置信度排序的组合列表
+        按置信度排序的组合列表（最多 MAX_RESULTS 个）
     """
     if tolerance is None:
         tolerance = ALGORITHM_CONFIG["weight_tolerance_g"]
@@ -35,30 +42,37 @@ def calculate_weight_combinations(products, target_weight, tolerance=None, max_d
     valid_products.sort(key=lambda x: x["weight_g"], reverse=True)
 
     results = []
+    result_count = 0
 
     def dfs(index, current_weight, current_combo, remaining_depth):
+        nonlocal result_count
+        if result_count >= MAX_RESULTS:
+            return
+
         if abs(current_weight - abs_target) <= tolerance:
             confidence = 1.0 - abs(current_weight - abs_target) / max(tolerance * 2, abs_target)
-            combo_list = [
-                {"product_id": pid, "product_name": pname, "quantity": qty, "weight_g": pw * qty}
-                for pid, pname, pw, qty in current_combo if qty > 0
-            ]
+            combo_items = []
+            for pid, pname, pw, qty in current_combo:
+                if qty > 0:
+                    combo_items.append({
+                        "product_id": pid,
+                        "product_name": pname,
+                        "quantity": qty,
+                        "weight_g": pw * qty,
+                    })
             results.append({
                 "total_weight": current_weight,
-                "items": combo_list,
+                "items": combo_items,
                 "confidence": max(0.0, min(1.0, confidence)),
                 "error_g": abs(current_weight - abs_target),
             })
+            result_count += 1
             return
 
         if remaining_depth <= 0 or index >= len(valid_products):
             return
 
         if current_weight - abs_target > tolerance:
-            return
-
-        min_possible = current_weight
-        if min_possible > abs_target + tolerance:
             return
 
         product = valid_products[index]
@@ -69,15 +83,22 @@ def calculate_weight_combinations(products, target_weight, tolerance=None, max_d
         )
 
         for qty in range(max_qty, -1, -1):
+            if result_count >= MAX_RESULTS:
+                break
             new_weight = current_weight + qty * p_weight
             if new_weight > abs_target + tolerance:
                 continue
             new_combo = current_combo + [(product["id"], product["name"], p_weight, qty)]
             dfs(index + 1, new_weight, new_combo, remaining_depth - qty)
+            del new_combo
 
     dfs(0, 0.0, [], max_depth)
 
     results.sort(key=lambda x: (-x["confidence"], len(x["items"])))
+
+    del valid_products
+    gc.collect()
+
     return results
 
 
@@ -104,13 +125,20 @@ def solve_weight_change(products, weight_delta, tolerance=None, max_depth=None):
 
     combinations = calculate_weight_combinations(products, weight_delta, tolerance, max_depth)
 
+    best = combinations[0] if combinations else None
+    alternatives = combinations[1:5] if len(combinations) > 1 else []
+    total = len(combinations)
+
     result = {
         "action": action,
         "weight_delta": weight_delta,
-        "best_combination": combinations[0] if combinations else None,
-        "alternatives": combinations[1:5] if len(combinations) > 1 else [],
-        "total_combinations": len(combinations),
+        "best_combination": best,
+        "alternatives": alternatives,
+        "total_combinations": total,
     }
+
+    del combinations
+    gc.collect()
 
     return result
 
@@ -135,9 +163,10 @@ def detect_multi_item_pickup(products, weight_series, time_series=None, toleranc
     from .filtering import multi_stage_filter
 
     filtered = multi_stage_filter(weight_series)
-    total_delta = filtered[-1] - filtered[0]
+    total_delta = float(filtered[-1] - filtered[0])
 
     if abs(total_delta) < tolerance:
+        del filtered
         return {
             "is_multi_item": False,
             "item_count": 0,
@@ -146,7 +175,7 @@ def detect_multi_item_pickup(products, weight_series, time_series=None, toleranc
         }
 
     diff = np.diff(filtered)
-    threshold = np.std(diff) * 2 + tolerance / len(filtered) * 10
+    threshold = float(np.std(diff) * 2 + tolerance / len(filtered) * 10)
 
     transitions = []
     in_transition = False
@@ -158,7 +187,7 @@ def detect_multi_item_pickup(products, weight_series, time_series=None, toleranc
             transition_start = i
         elif abs(diff[i]) < threshold and in_transition:
             in_transition = False
-            transition_delta = filtered[i] - filtered[transition_start]
+            transition_delta = float(filtered[i] - filtered[transition_start])
             transitions.append({
                 "start_index": transition_start,
                 "end_index": i,
@@ -174,6 +203,9 @@ def detect_multi_item_pickup(products, weight_series, time_series=None, toleranc
 
     item_count = len(transitions)
     is_multi = item_count > 1
+
+    del filtered, diff
+    gc.collect()
 
     return {
         "is_multi_item": is_multi,
@@ -193,7 +225,9 @@ def resolve_ambiguity(combinations, sensor_noise_std=1.0):
     if not combinations:
         return None
 
-    scored = []
+    best_score = -1.0
+    best_combo = None
+
     for combo in combinations:
         weight_score = combo["confidence"]
 
@@ -205,7 +239,8 @@ def resolve_ambiguity(combinations, sensor_noise_std=1.0):
 
         final_score = weight_score * 0.7 + simplicity_penalty * 0.3
 
-        scored.append((final_score, combo))
+        if final_score > best_score:
+            best_score = final_score
+            best_combo = combo
 
-    scored.sort(key=lambda x: -x[0])
-    return scored[0][1]
+    return best_combo

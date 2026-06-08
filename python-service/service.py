@@ -1,8 +1,14 @@
 """
 称重校准服务核心业务逻辑层
 协调算法模块和数据库模块，提供高层业务接口
+
+内存优化说明：
+- 复用滤波结果，避免重复计算
+- 及时释放大对象
+- 数据库操作后立即关闭连接
 """
 
+import gc
 import time
 import json
 import numpy as np
@@ -25,7 +31,9 @@ def voltage_series_to_weights(voltage_series, coefficients):
     """
     voltages = np.array(voltage_series, dtype=np.float64)
     weights = voltage_to_weight_poly(voltages, coefficients)
-    return weights.tolist()
+    result = weights.tolist()
+    del voltages, weights
+    return result
 
 
 def process_weight_event(cabinet_id, voltage_series, timestamps=None, sensor_id="default"):
@@ -45,6 +53,7 @@ def process_weight_event(cabinet_id, voltage_series, timestamps=None, sensor_id=
 
     calibration = database.get_active_calibration(sensor_id)
     if not calibration:
+        gc.collect()
         return {
             "success": False,
             "error": "未找到有效的传感器校准数据",
@@ -56,7 +65,16 @@ def process_weight_event(cabinet_id, voltage_series, timestamps=None, sensor_id=
 
     filtered_weights = multi_stage_filter(weight_series).tolist()
 
-    delta, significant = detect_weight_change(weight_series)
+    if len(filtered_weights) >= 10:
+        stable_start = float(np.mean(filtered_weights[:10]))
+        stable_end = float(np.mean(filtered_weights[-10:]))
+    else:
+        stable_start = float(filtered_weights[0]) if filtered_weights else 0
+        stable_end = float(filtered_weights[-1]) if filtered_weights else 0
+
+    delta = stable_end - stable_start
+    min_delta = ALGORITHM_CONFIG["min_weight_delta_g"]
+    significant = abs(delta) >= min_delta
 
     products = database.get_all_products()
 
@@ -114,6 +132,8 @@ def process_weight_event(cabinet_id, voltage_series, timestamps=None, sensor_id=
             "filtered_weights": filtered_weights[:100],
         }
 
+        del solver_result, best, items
+
     exec_time = (time.time() - start_time) * 1000
 
     txn_id = database.create_transaction(cabinet_id)
@@ -139,6 +159,7 @@ def process_weight_event(cabinet_id, voltage_series, timestamps=None, sensor_id=
                 "weight": weight_series[i],
             })
         database.save_weight_records(txn_id, records)
+        del records
 
     database.save_algorithm_log(
         txn_id,
@@ -154,6 +175,10 @@ def process_weight_event(cabinet_id, voltage_series, timestamps=None, sensor_id=
 
     result["transaction_id"] = txn_id
     result["execution_time_ms"] = exec_time
+
+    del calibration, coefficients, weight_series, filtered_weights, products
+    del multi_result, weight_before, weight_after
+    gc.collect()
 
     return result
 
@@ -185,7 +210,7 @@ def perform_calibration(sensor_id, calibration_points, degree=None):
         points=len(calibration_points),
     )
 
-    return {
+    response = {
         "sensor_id": sensor_id,
         "degree": degree,
         "forward_rmse": result["forward"]["rmse"],
@@ -193,6 +218,11 @@ def perform_calibration(sensor_id, calibration_points, degree=None):
         "inverse_rmse": result["inverse"]["rmse"],
         "calibration_points": len(calibration_points),
     }
+
+    del result
+    gc.collect()
+
+    return response
 
 
 def get_system_status():
@@ -203,7 +233,7 @@ def get_system_status():
     transactions = database.get_recent_transactions(10)
     calibration = database.get_active_calibration("default")
 
-    return {
+    status = {
         "product_count": len(products),
         "transaction_count_10": len(transactions),
         "calibration_active": calibration is not None,
@@ -211,3 +241,8 @@ def get_system_status():
         "calibration_rmse": calibration["rmse"] if calibration else None,
         "recent_transactions": transactions,
     }
+
+    del products, transactions, calibration
+    gc.collect()
+
+    return status
